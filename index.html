@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>바코드 인식기</title>
-<meta name="claude:search" content="바코드 사진을 찍거나 넣으면 S/N을 읽어 불량 목록 표(No., Input, Defect name, S/N, Week Code, 비고)에 채우고 엑셀로 저장하는 도구. 표에서 바로 고치고 지울 수 있다. 파란 머리띠와 흰 표로 된 화면. 바코드 스캐너, 시리얼 번호 목록, QR 인식.">
+<meta name="claude:search" content="바코드 사진을 찍거나 넣으면 S/N을 읽어 불량 목록 표(No., Input, Defect name, S/N, 사진, 비고)에 채우고 엑셀로 저장하는 도구. 표에서 바로 고치고 지울 수 있다. 파란 머리띠와 흰 표로 된 화면. 바코드 스캐너, 시리얼 번호 목록, QR 인식.">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0d14,#eef1fb);--dim:light-dark(#4d5468,#a5aec6);--zone:light-dark(#eef2ff,#141a2e);--line:light-dark(#b9c2dc,#39435f);--blue:#1240e0;--edge:light-dark(#0000c8,#6d8bff);--bad:light-dark(#b3141d,#ff8d8d);--ok:light-dark(#0b3fd0,#9db4ff)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -103,7 +103,7 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain;margin-bo
     <button id="copy">표 복사</button>
   </div>
   <table>
-    <thead><tr><th class="n">No.</th><th>Input</th><th>Defect<br>name</th><th class="sn">S/N</th><th>Week Code<br>사진</th><th>비고</th><th class="x">지우기</th></tr></thead>
+    <thead><tr><th class="n">No.</th><th>Input</th><th>Defect<br>name</th><th class="sn">S/N</th><th>사진</th><th>비고</th><th class="x">지우기</th></tr></thead>
     <tbody id="body"></tbody>
   </table>
   <label class="f inp">Input (전체 한 칸)<input type="text" id="inp" autocomplete="off" placeholder="비워 두면 빈칸"></label>
@@ -117,7 +117,7 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain;margin-bo
   <button id="save" class="main">3. 엑셀로 저장</button>
   <button id="share" hidden>보내기</button>
 </footer>
-<dialog id="big" aria-label="Week Code 사진 크게 보기">
+<dialog id="big" aria-label="사진 크게 보기">
   <img id="bigimg" alt="">
   <div class="row">
     <label class="btn main">다시 찍기<input class="file" id="retake" type="file" accept="image/*" capture="environment"></label>
@@ -132,7 +132,7 @@ dialog img{display:block;width:100%;max-height:70vh;object-fit:contain;margin-bo
 {
 const $ = id => document.getElementById(id);
 const KEY = 'barcode-list-v1';
-const HEAD = ['No.', 'Input', 'Defect name', 'S/N', 'Week Code 사진', '비고'];
+const HEAD = ['No.', 'Input', 'Defect name', 'S/N', '사진', '비고'];
 // S/N 모양: 영문 대문자로 시작하는 20자리
 const isSN = t => /^[A-Z][A-Z0-9]{19}$/.test(t);
 const FORMATS = ['Code128', 'Code39', 'Code93', 'QRCode', 'MicroQRCode', 'DataMatrix', 'PDF417', 'Aztec', 'EAN13', 'EAN8', 'UPCA', 'UPCE'];
@@ -187,13 +187,13 @@ async function setPhoto(id, f) {
   const img = f && await openImage(f);
   if (!img) return f && say('사진을 열 수 없어요.', true);
   await putPhoto(id, photoOf(img)); img.close(); draw();
-  say(`${st.rows.findIndex(r => r.id === id) + 1}번 Week Code 사진을 넣었어요.`);
+  say(`${st.rows.findIndex(r => r.id === id) + 1}번 사진을 넣었어요.`);
 }
 let bigId = 0;
 async function showBig(id, no) {
   const src = await bigPhoto(id);
   if (!src) return say('사진을 불러오지 못했어요. 다시 찍어 주세요.', true);
-  bigId = id; $('bigimg').src = src; $('bigimg').alt = `${no}번 Week Code 사진`; $('big').showModal();
+  bigId = id; $('bigimg').src = src; $('bigimg').alt = `${no}번 사진`; $('big').showModal();
 }
 $('shut').onclick = () => $('big').close();
 $('big').onclick = e => { if (e.target === $('big')) $('big').close(); };
@@ -245,19 +245,19 @@ function draw() {
       e.oninput = () => { r[k] = e.value; keep(); };
       return cell(c, e);
     };
-    // Week Code 칸: 찍은 사진. 전에 적어 둔 글이 있으면 글도 같이 보인다
+    // 사진 칸: 찍은 사진. 전에 적어 둔 글이 있으면 글도 같이 보인다
     const week = () => {
       const t = thumbs.get(r.id);
       let td;
       if (t) {
         const b = el('button', { className: 'ph', type: 'button' }, el('img', { src: t, alt: '' }));
-        b.setAttribute('aria-label', `${i + 1}번 Week Code 사진 크게 보기`);
+        b.setAttribute('aria-label', `${i + 1}번 사진 크게 보기`);
         b.onclick = () => showBig(r.id, i + 1);
         td = cell(4, b);
       } else {
         const f = el('input', { type: 'file', accept: 'image/*', className: 'file' });
         f.setAttribute('capture', 'environment');
-        f.setAttribute('aria-label', `${i + 1}번 Week Code 사진 넣기`);
+        f.setAttribute('aria-label', `${i + 1}번 사진 넣기`);
         f.onchange = () => setPhoto(r.id, f.files[0]);
         td = cell(4, el('label', { className: 'ph' }, '사진 넣기', f));
       }
@@ -409,7 +409,7 @@ async function run(files, defect) {
 async function makeXlsx() {
   const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('목록', { views: [{ state: 'frozen', ySplit: 1, showGridLines: false }] });
   ws.columns = [9, 13, 18, 38, 30, 28].map(width => ({ width }));
-  ws.addRow(['No.', 'Input', 'Defect\nname', 'S/N', 'Week Code\n사진', '비고']);
+  ws.addRow(['No.', 'Input', 'Defect\nname', 'S/N', '사진', '비고']);
   st.rows.forEach((r, i) => ws.addRow([i + 1, i ? null : st.inp || null, r.defect || null, r.sn || null, r.week || null, r.note || null]));
   const last = st.rows.length + 1, thin = { style: 'thin', color: { argb: 'FF000000' } }, blue = { style: 'medium', color: { argb: 'FF0000CC' } };
   if (last > 2) ws.mergeCells(2, 2, last, 2);
@@ -423,7 +423,7 @@ async function makeXlsx() {
       c.border = { left: x === 1 ? blue : thin, right: x === 6 ? blue : thin, top: y === 1 ? blue : thin, bottom: y === last ? blue : thin };
     }
   }
-  // 사진을 Week Code 칸 가운데에 맞춰 넣는다 (칸에 묶어서 필터·정렬 때 같이 움직임)
+  // 사진을 사진 칸 가운데에 맞춰 넣는다 (칸에 묶어서 필터·정렬 때 같이 움직임)
   const PX = 9525, CW = 215, CH = 160;
   for (const [i, { id }] of st.rows.entries()) {
     const src = thumbs.has(id) && await bigPhoto(id);
