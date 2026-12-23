@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>바코드 인식기</title>
+<meta name="claude:search" content="바코드 사진을 찍거나 넣으면 S/N을 읽어 불량 목록 표(No., Input, Defect name, S/N, Week Code, 비고)에 채우고 엑셀로 저장하는 도구. 표에서 바로 고치고 지울 수 있다. 파란 머리띠와 흰 표로 된 화면. 바코드 스캐너, 시리얼 번호 목록, QR 인식.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0d14,#eef1fb);--dim:light-dark(#4d5468,#a5aec6);--zone:light-dark(#eef2ff,#141a2e);--line:light-dark(#b9c2dc,#39435f);--blue:#1240e0;--edge:light-dark(#0000c8,#6d8bff);--bad:light-dark(#b3141d,#ff8d8d);--ok:light-dark(#0b3fd0,#9db4ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif;overflow-x:clip}
+[hidden]{display:none!important}
+header{background:var(--blue);color:#fff;padding:20px max(16px,calc(50vw - 600px)) 22px}
+h1{margin:0 0 14px;font-size:32px;line-height:1.1}
+h2{margin:0 0 10px;font-size:19px}
+main{max-width:1232px;margin:auto;padding:20px 16px 60px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+button,.btn{font:inherit;font-weight:700;min-height:44px;padding:9px 18px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+header .btn{background:#fff;color:#0b2aa0;border-color:#fff;font-size:18px;min-height:54px;flex:1 1 170px;max-width:280px}
+header .btn.two{background:transparent;color:#fff}
+.main{background:var(--blue);color:#fff;border-color:var(--blue)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible,.btn:focus-within{outline:3px solid #ff9d2e;outline-offset:2px}
+.file{position:absolute;width:1px;height:1px;opacity:0}
+label.f{display:grid;gap:3px;font-size:14px;flex:1 1 150px;max-width:260px}
+input[type=text]{font:inherit;width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+header h2{margin:16px 0 8px;font-size:17px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{background:transparent;color:#fff;border-color:#fff;min-width:76px;min-height:50px;font-size:18px}
+.chips button[aria-pressed=true]{background:#fff;color:#0b2aa0;box-shadow:0 0 0 3px #ff9d2e}
+.chips .sub{border-style:dashed;font-size:15px;font-weight:400}
+#newform{margin-top:10px}#newform[hidden]{display:none}
+header .btn.off{opacity:.5}
+footer{position:sticky;bottom:0;background:var(--zone);border-top:1px solid var(--line);display:flex;gap:10px;justify-content:center;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px))}
+footer>*{flex:1 1 0;max-width:300px;min-height:54px;padding:8px}
+.inp{margin-top:16px}
+#msg{min-height:44px;margin:14px 0 0;padding:9px 12px;border-radius:6px;font-weight:700;background:#0a2aa6;color:#fff;overflow-wrap:anywhere}#msg.bad{background:#fff;color:#b3141d}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+.bar h2{margin:0 auto 0 0}
+table{width:100%;border-collapse:collapse;border:3px solid var(--edge);table-layout:fixed}
+th,td{border:1px solid var(--line);text-align:center;padding:0;height:52px}
+th{background:var(--zone);font-weight:600}
+td input[type=text]{border:0;border-radius:0;background:transparent;text-align:center;min-height:52px;padding:4px 6px}
+.n{width:56px}.sn{width:270px}.x{width:64px}
+td button{border:0;background:none;color:var(--bad);width:100%;padding:0;font-weight:400}
+.empty{padding:34px 16px;color:var(--dim);text-align:center}
+#shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:14px;margin-top:10px}
+.shot{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.shot canvas{display:block;width:100%;height:200px;object-fit:contain;background:var(--zone)}
+.shot div{padding:10px 12px}
+.shot p{margin:0 0 8px;overflow-wrap:anywhere;font-size:15px}
+.shot button{font-size:14px;padding:6px 12px;margin:0 6px 8px 0}
+.good{color:var(--ok);font-weight:700}.bad{color:var(--bad);font-weight:700}
+.seen{margin-top:28px}
+.drag header{outline:6px dashed #ff9d2e;outline-offset:-8px}
+@media(max-width:700px){
+ thead{display:none}table,tbody{display:block}
+ tr{display:grid;grid-template-columns:44px 1fr 1fr;border-bottom:2px solid var(--edge)}tr:last-child{border:0}
+ td{height:auto;border:0;border-top:1px solid var(--line);position:relative;padding-top:18px}
+ td::before{content:attr(data-l);position:absolute;top:3px;left:0;right:0;font-size:13px;color:var(--dim)}
+ td input[type=text]{min-height:44px}
+ .c0{grid-area:1/1;padding-top:26px;border-top:0}.c3{grid-area:1/2/2/4;border-top:0}.c1{display:none}
+ .c2{grid-area:2/1/3/3}.c4{grid-area:2/3}.c5{grid-area:3/1/4/3}.c6{grid-area:3/3;padding-top:8px}
+ td.empty{display:block;grid-column:1/-1;border:0;padding:30px 14px}td.empty::before{content:none}
+}
+</style>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="theme-color" content="#1240e0">
+<meta name="robots" content="noindex">
+</head>
+<body>
+<header>
+  <h1>바코드 인식기</h1>
+  <h2 id="h1">1. 불량명 고르기</h2>
+  <div class="chips" id="chips" role="group" aria-labelledby="h1"></div>
+  <form class="row" id="newform" hidden>
+    <label class="f">새 불량명<input type="text" id="newname" autocomplete="off" maxlength="30"></label>
+    <button>추가</button>
+  </form>
+  <h2>2. 바코드 찍기</h2>
+  <div class="row">
+    <label class="btn" id="camb"><span id="camt">사진 찍기</span><input class="file" id="cam" type="file" accept="image/*" capture="environment"></label>
+    <label class="btn two">앨범에서 고르기<input class="file" id="pick" type="file" accept="image/*" multiple></label>
+  </div>
+  <p id="msg" role="status" aria-live="polite">준비 중…</p>
+</header>
+<main>
+  <datalist id="defects"></datalist>
+  <div class="bar">
+    <h2 id="cnt">목록 0개</h2>
+    <button id="undo" hidden>되돌리기</button>
+    <button id="add">빈 줄 추가</button>
+    <button id="clear">모두 지우기</button>
+    <button id="copy">표 복사</button>
+  </div>
+  <table>
+    <thead><tr><th class="n">No.</th><th>Input</th><th>Defect<br>name</th><th class="sn">S/N</th><th>Week<br>Code</th><th>비고</th><th class="x">지우기</th></tr></thead>
+    <tbody id="body"></tbody>
+  </table>
+  <label class="f inp">Input (전체 한 칸)<input type="text" id="inp" autocomplete="off" placeholder="비워 두면 빈칸"></label>
+  <section class="seen" id="seen" hidden>
+    <h2>읽은 사진</h2>
+    <div id="shots"></div>
+  </section>
+</main>
+<footer>
+  <label class="btn" id="cam2b"><span id="camt2">다음 사진 찍기</span><input class="file" id="cam2" type="file" accept="image/*" capture="environment"></label>
+  <button id="save" class="main">3. 엑셀로 저장</button>
+  <button id="share" hidden>보내기</button>
+</footer>
+<script src="lib/zxing-reader.js"></script>
+<script src="lib/zxing-wasm-data.js"></script>
+<script src="lib/exceljs.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const KEY = 'barcode-list-v1';
+const HEAD = ['No.', 'Input', 'Defect name', 'S/N', 'Week Code', '비고'];
+// S/N 모양: 영문 대문자로 시작하는 20자리
+const isSN = t => /^[A-Z][A-Z0-9]{19}$/.test(t);
+const FORMATS = ['Code128', 'Code39', 'Code93', 'QRCode', 'MicroQRCode', 'DataMatrix', 'PDF417', 'Aztec', 'EAN13', 'EAN8', 'UPCA', 'UPCE'];
+
+let st = { rows: [], defect: '', week: '', inp: '', names: ['FFC', 'SC'] };
+let adding = false;
+try { st = { ...st, ...JSON.parse(localStorage.getItem(KEY) || '{}'), week: '' }; } catch {}
+let past = null;
+const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch {} };
+const say = (t, bad) => { $('msg').textContent = t; $('msg').className = bad ? 'bad' : ''; };
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+
+/* ---------- 불량명 ---------- */
+function chips() {
+  const sub = (t, f) => { const b = el('button', { type: 'button', className: 'sub', textContent: t }); b.onclick = f; return b; };
+  $('chips').replaceChildren(...st.names.map(v => {
+    const b = el('button', { type: 'button', textContent: v });
+    b.setAttribute('aria-pressed', v === st.defect);
+    b.onclick = () => { st.defect = v; keep(); chips(); say(`${v} 선택했어요. 이제 바코드를 찍어 주세요.`); };
+    return b;
+  }), sub('+ 추가', () => { adding = !adding; chips(); if (adding) $('newname').focus(); }),
+  ...(st.defect ? [sub(`${st.defect} 빼기`, () => { const v = st.defect; st.names = st.names.filter(n => n !== v); st.defect = ''; keep(); chips(); say(`단추에서 ${v} 뺐어요. 표에 있는 줄은 그대로예요.`); })] : []));
+  $('newform').hidden = !adding;
+  $('camt').textContent = st.defect ? `${st.defect} 사진 찍기` : '사진 찍기';
+  $('camt2').textContent = st.defect ? `${st.defect} 찍기` : '사진 찍기';
+  $('camb').classList.toggle('off', !st.defect);
+}
+$('newform').onsubmit = e => {
+  e.preventDefault();
+  const v = $('newname').value.trim();
+  if (!v) return;
+  if (!st.names.includes(v)) st.names.push(v);
+  st.defect = v; adding = false; $('newname').value = ''; keep(); chips(); draw();
+  say(`${v} 선택했어요. 이제 바코드를 찍어 주세요.`);
+};
+const needDefect = () => { if (st.defect) return false; say('불량명을 먼저 골라 주세요.', true); scrollTo({ top: 0 }); return true; };
+
+/* ---------- 표 ---------- */
+function draw() {
+  $('cnt').textContent = `목록 ${st.rows.length}개`;
+  $('undo').hidden = !past;
+  for (const b of ['save', 'share', 'copy', 'clear']) $(b).disabled = !st.rows.length;
+  $('defects').replaceChildren(...st.names.map(v => el('option', { value: v })));
+  const body = $('body');
+  if (!st.rows.length) {
+    body.replaceChildren(el('tr', {}, el('td', { className: 'empty', colSpan: 7, textContent: '아직 비어 있어요. 바코드 사진을 찍으면 여기에 한 줄씩 쌓여요.' })));
+    return;
+  }
+  body.replaceChildren(...st.rows.map((r, i) => {
+    const cell = (c, kid) => { const td = el('td', { className: 'c' + c }, kid); td.dataset.l = c < 6 ? HEAD[c] : ''; return td; };
+    const edit = (c, k) => {
+      const e = el('input', { type: 'text', value: r[k], id: `r${r.id}-${k}`, autocomplete: 'off' });
+      e.setAttribute('aria-label', `${i + 1}번 ${HEAD[c]}`);
+      if (k === 'defect') e.setAttribute('list', 'defects');
+      e.oninput = () => { r[k] = e.value; keep(); };
+      return cell(c, e);
+    };
+    const del = el('button', { textContent: '지우기' });
+    del.setAttribute('aria-label', `${i + 1}번 지우기`);
+    del.onclick = () => { snap(); st.rows.splice(i, 1); keep(); draw(); say(`${i + 1}번을 지웠어요.`); };
+    const tr = el('tr', {}, cell(0, String(i + 1)));
+    if (!i) { const m = cell(1, st.inp); m.rowSpan = st.rows.length; m.id = 'inpcell'; tr.append(m); }
+    tr.append(edit(2, 'defect'), edit(3, 'sn'), edit(4, 'week'), edit(5, 'note'), cell(6, del));
+    return tr;
+  }));
+}
+const snap = () => { past = JSON.stringify(st.rows); };
+let seq = Math.max(0, ...st.rows.map(r => r.id));
+function addRow(sn, defect = st.defect) {
+  const at = sn ? st.rows.findIndex(r => r.sn === sn) : -1;
+  if (at >= 0) return { dup: true, no: at + 1 };
+  past = null;
+  st.rows.push({ id: ++seq, defect, sn, week: '', note: '' });
+  keep();
+  return { no: st.rows.length };
+}
+
+/* ---------- 바코드 읽기 ---------- */
+let ready;
+function engine() {
+  return ready ??= (async () => {
+    const s = atob(ZXING_WASM_BASE64), b = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
+    await ZXingWASM.prepareZXingModule({ overrides: { wasmBinary: b.buffer }, fireImmediately: true });
+  })();
+}
+// 사진을 크기 max, 각도 deg로 그려서 읽고, 찾은 자리를 원래 사진 비율(0~1)로 되돌린다
+async function pass(img, max, deg, opt) {
+  const k = Math.min(1, max / Math.max(img.width, img.height)), w = img.width * k, h = img.height * k;
+  const a = deg * Math.PI / 180, co = Math.cos(a), si = Math.sin(a);
+  const W = Math.ceil(Math.abs(w * co) + Math.abs(h * si)), H = Math.ceil(Math.abs(w * si) + Math.abs(h * co));
+  const c = el('canvas', { width: W, height: H }), g = c.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+  g.translate(W / 2, H / 2); g.rotate(a); g.drawImage(img, -w / 2, -h / 2, w, h);
+  const res = await ZXingWASM.readBarcodes(g.getImageData(0, 0, W, H), { formats: FORMATS, tryHarder: true, minLineCount: 4, textMode: 'Plain', ...opt });
+  return res.filter(r => r.isValid && r.text).map(r => ({
+    text: r.text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim(),
+    box: ['topLeft', 'topRight', 'bottomRight', 'bottomLeft'].map(p => {
+      const x = r.position[p].x - W / 2, y = r.position[p].y - H / 2;
+      return [(x * co + y * si + w / 2) / w, (-x * si + y * co + h / 2) / h];
+    })
+  })).filter(r => r.text);
+}
+const span = (r, i) => { const v = r.box.map(p => p[i]); return [Math.min(...v), Math.max(...v)]; };
+const overlap = (a, b) => [0, 1].every(i => { const [p, q] = span(a, i), [r, s] = span(b, i); return p < s && r < q; });
+async function read(img) {
+  const found = new Map();
+  const take = list => { for (const r of list) if (!found.has(r.text)) found.set(r.text, r); };
+  const hit = () => [...found.keys()].some(isSN);
+  // 앞의 두 번은 늘 하고(한 장에 여러 개일 때 빠짐 방지), 나머지는 S/N을 못 찾았을 때만
+  take(await pass(img, 4000, 0));
+  take(await pass(img, 1600, 0));
+  for (const [m, d, o] of [[2400, 0, { binarizer: 'GlobalHistogram' }], [2400, 15], [2400, -15], [2400, 30], [2400, -30], [2400, 45], [1000, 0], [3200, 7], [3200, -7]]) {
+    if (hit()) break;
+    // 이미 읽은 바코드 자리에서 나온 것은 비스듬히 잘려 읽힌 조각일 수 있어 버린다
+    const old = [...found.values()];
+    take((await pass(img, m, d, o)).filter(r => !old.some(q => overlap(q, r))));
+  }
+  return [...found.values()];
+}
+
+function preview(img, codes) {
+  const k = Math.min(1, 700 / Math.max(img.width, img.height));
+  const c = el('canvas', { width: Math.round(img.width * k), height: Math.round(img.height * k) }), g = c.getContext('2d');
+  g.drawImage(img, 0, 0, c.width, c.height);
+  g.lineWidth = 5; g.strokeStyle = '#ff7a1a';
+  for (const r of codes) { g.beginPath(); r.box.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo'](x * c.width, y * c.height)); g.closePath(); g.stroke(); }
+  c.setAttribute('role', 'img'); c.setAttribute('aria-label', '넣은 사진. 주황 테두리가 읽은 바코드');
+  return c;
+}
+const told = (box, sn, defect) => {
+  const r = addRow(sn, defect);
+  box.replaceChildren(el('span', { className: r.dup ? 'bad' : 'good', textContent: r.dup ? `이미 ${r.no}번에 있어서 안 넣음: ` : `${r.no}번에 넣음 (${defect}): ` }), sn);
+  return r;
+};
+function card(pic, name, codes, defect) {
+  const info = el('div'), box = el('article', { className: 'shot' }, ...(pic ? [pic] : []), info);
+  const sum = { add: 0, dup: 0, other: 0, last: null };
+  for (const { text } of codes) {
+    const p = el('p');
+    info.append(p);
+    if (isSN(text)) { const t = told(p, text, defect); t.dup ? sum.dup++ : sum.add++; sum.last = { ...t, sn: text }; continue; }
+    sum.other++;
+    const put = el('button', { textContent: 'S/N으로 넣기' });
+    put.onclick = () => { told(p, text, defect); put.remove(); draw(); };
+    p.append(el('span', { className: 'bad', textContent: 'S/N 모양이 아니라 안 넣음: ' }), text);
+    info.append(put);
+  }
+  if (!codes.length) {
+    const p = el('p', { className: 'bad', textContent: pic ? '바코드를 못 읽었어요. 더 가까이, 반듯하게 다시 찍거나 직접 적어 주세요.' : `사진을 열 수 없어요: ${name}` });
+    info.append(p);
+    if (pic) {
+      const e = el('input', { type: 'text', placeholder: 'S/N 직접 적기', autocomplete: 'off' });
+      e.setAttribute('aria-label', 'S/N 직접 적기');
+      const b = el('button', { textContent: '넣기', style: 'margin-top:8px' });
+      b.onclick = () => { const v = e.value.trim().toUpperCase(); if (!v) return; p.className = ''; told(p, v, defect); e.remove(); b.remove(); draw(); };
+      e.onkeydown = ev => { if (ev.key === 'Enter' && !ev.isComposing) b.click(); };
+      info.append(e, b);
+    }
+  }
+  $('seen').hidden = false;
+  $('shots').prepend(box);
+  return sum;
+}
+let queue = Promise.resolve();
+function load(files) {
+  files = [...files].filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|webp|bmp|gif|hei[cf])$/i.test(f.name));
+  if (!files.length) return say('사진 파일이 아니에요.', true);
+  if (needDefect()) return;
+  scrollTo({ top: 0 }); // 결과 글이 보이게
+  const defect = st.defect; // 찍은 순간에 골라 둔 불량명
+  queue = queue.then(() => run(files, defect)).catch(e => say('오류가 났어요: ' + (e?.message || e), true));
+}
+async function run(files, defect) {
+  await engine();
+  let one = null, add = 0, dup = 0, other = 0, miss = 0;
+  for (const [i, f] of files.entries()) {
+    say(`사진 읽는 중… ${i + 1}/${files.length}`);
+    await new Promise(r => setTimeout(r, 20));
+    let img = null;
+    try { img = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch {}
+    const codes = img ? await read(img) : [];
+    const s = card(img && preview(img, codes), f.name, codes, defect);
+    one = s.last;
+    img?.close();
+    add += s.add; dup += s.dup; other += s.other; if (!codes.length) miss++;
+    draw();
+  }
+  if (files.length === 1 && add + dup === 1 && !other) {
+    return one.dup ? say(`이미 ${one.no}번에 있는 바코드라 안 넣었어요: ${one.sn}`, true) : say(`${one.no}번 ${defect} ${one.sn} 넣었어요.`);
+  }
+  if (files.length === 1 && miss) return say('바코드를 못 읽었어요. 더 가까이, 반듯하게 다시 찍어 주세요.', true);
+  const more = [dup && `중복 ${dup}개`, other && `S/N 아닌 바코드 ${other}개`, miss && `못 읽은 사진 ${miss}장`].filter(Boolean).join(', ');
+  say(`${add}개를 표에 넣었어요.` + (more ? ` 아래 사진에서 확인해 주세요: ${more}` : ''), !!more);
+}
+
+/* ---------- 엑셀 ---------- */
+async function makeXlsx() {
+  const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('목록', { views: [{ state: 'frozen', ySplit: 1, showGridLines: false }] });
+  ws.columns = [9, 13, 18, 38, 30, 28].map(width => ({ width }));
+  ws.addRow(['No.', 'Input', 'Defect\nname', 'S/N', 'Week\nCode', '비고']);
+  st.rows.forEach((r, i) => ws.addRow([i + 1, i ? null : st.inp || null, r.defect || null, r.sn || null, r.week || null, r.note || null]));
+  const last = st.rows.length + 1, thin = { style: 'thin', color: { argb: 'FF000000' } }, blue = { style: 'medium', color: { argb: 'FF0000CC' } };
+  if (last > 2) ws.mergeCells(2, 2, last, 2);
+  for (let y = 1; y <= last; y++) {
+    ws.getRow(y).height = y === 1 ? 51 : 36;
+    for (let x = 1; x <= 6; x++) {
+      const c = ws.getCell(y, x);
+      c.font = { name: '맑은 고딕', size: 12 };
+      c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      if (x > 1 && y > 1) c.numFmt = '@';
+      c.border = { left: x === 1 ? blue : thin, right: x === 6 ? blue : thin, top: y === 1 ? blue : thin, bottom: y === last ? blue : thin };
+    }
+  }
+  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: last, column: 6 } };
+  ws.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' };
+  return new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+const inClaude = !!window.claude?.use;
+const saver = inClaude ? window.claude.use('downloads') : null;
+const fileName = () => {
+  const d = new Date(), z = n => String(n).padStart(2, '0');
+  return `바코드목록_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}.xlsx`;
+};
+// 휴대폰이 엑셀 파일 보내기(카톡·메일)를 할 수 있을 때만 단추를 보인다
+const XTYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+try { $('share').hidden = inClaude || !matchMedia('(pointer: coarse)').matches || !navigator.canShare?.({ files: [new File(['x'], 'a.xlsx', { type: XTYPE })] }); } catch {}
+$('share').onclick = async () => {
+  try {
+    await navigator.share({ files: [new File([await makeXlsx()], fileName(), { type: XTYPE })] });
+    say('보내기 창으로 넘겼어요.');
+  } catch (e) { if (e?.name !== 'AbortError') say('보내지 못했어요. "엑셀로 저장"을 눌러 주세요.', true); }
+};
+$('save').onclick = async () => {
+  try {
+    const filename = fileName();
+    const data = await makeXlsx();
+    if (inClaude) {
+      const s = await saver;
+      if (!s) return say('여기서는 저장이 안 돼요. "표 복사"를 눌러 엑셀에 붙여 넣어 주세요.', true);
+      await s.save({ filename, data });
+    } else {
+      const a = el('a', { href: URL.createObjectURL(data), download: filename });
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }
+    say(`${filename} 저장했어요.`);
+  } catch (e) { say('저장하지 못했어요: ' + (e?.message || e), true); }
+};
+$('copy').onclick = async () => {
+  const one = v => String(v ?? '').replace(/[\t\r\n]+/g, ' ');
+  const t = st.rows.map((r, i) => [i + 1, i ? '' : st.inp, r.defect, r.sn, r.week, r.note].map(one).join('\t')).join('\n');
+  try { await navigator.clipboard.writeText(t); say('복사했어요. 엑셀의 No. 칸에 붙여 넣으면 돼요.'); }
+  catch { say('복사가 막혀 있어요. "엑셀로 저장"을 눌러 주세요.', true); }
+};
+
+/* ---------- 단추·입력 ---------- */
+$('add').onclick = () => { addRow(''); draw(); $(`r${seq}-sn`).focus(); };
+$('clear').onclick = () => { snap(); st.rows = []; keep(); draw(); say('모두 지웠어요. 실수면 "되돌리기"를 눌러 주세요.'); };
+$('undo').onclick = () => { st.rows = JSON.parse(past); past = null; keep(); draw(); say('되돌렸어요.'); };
+for (const k of ['inp']) {
+  $(k).value = st[k];
+  $(k).oninput = () => { st[k] = $(k).value.trim(); keep(); if (k === 'inp' && $('inpcell')) $('inpcell').textContent = st.inp; };
+}
+for (const id of ['cam', 'cam2', 'pick']) $(id).onclick = e => { if (needDefect()) e.preventDefault(); };
+for (const id of ['cam', 'cam2', 'pick']) $(id).onchange = e => { load(e.target.files); e.target.value = ''; };
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
+addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); load(e.dataTransfer.files); });
+addEventListener('paste', e => { if (e.clipboardData.files.length) { e.preventDefault(); load(e.clipboardData.files); } });
+if (!st.names.includes(st.defect)) st.defect = '';
+chips();
+draw();
+engine().then(() => say(st.defect ? `준비됐어요. 지금 불량명은 ${st.defect}.` : '불량명을 먼저 골라 주세요.'), e => say('인식 기능을 켜지 못했어요: ' + (e?.message || e), true));
+}
+</script>
+<script>navigator.serviceWorker?.register('sw.js').catch(() => {});</script>
+</body>
+</html>
