@@ -304,6 +304,7 @@ async function pass(img, max, deg, opt) {
   g.translate(W / 2, H / 2); g.rotate(a); g.drawImage(img, -w / 2, -h / 2, w, h);
   const res = await ZXingWASM.readBarcodes(g.getImageData(0, 0, W, H), { formats: FORMATS, tryHarder: true, minLineCount: 4, textMode: 'Plain', ...opt });
   return res.filter(r => r.isValid && r.text).map(r => ({
+    qr: r.format.startsWith('QR'),
     text: r.text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim(),
     box: ['topLeft', 'topRight', 'bottomRight', 'bottomLeft'].map(p => {
       const x = r.position[p].x - W / 2, y = r.position[p].y - H / 2;
@@ -320,6 +321,10 @@ async function read(img) {
   // 앞의 두 번은 늘 하고(한 장에 여러 개일 때 빠짐 방지), 나머지는 S/N을 못 찾았을 때만
   take(await pass(img, 4000, 0));
   take(await pass(img, 1600, 0));
+  if (!hit()) {
+    const qr = [...found.values()].find(r => r.qr), sn = (qr && await besideQR(img, qr.box)) || await byStripes(img);
+    if (sn) take([sn]);
+  }
   for (const [m, d, o] of [[2400, 0, { binarizer: 'GlobalHistogram' }], [2400, 15], [2400, -15], [2400, 30], [2400, -30], [2400, 45], [1000, 0], [3200, 7], [3200, -7]]) {
     if (hit()) break;
     // 이미 읽은 바코드 자리에서 나온 것은 비스듬히 잘려 읽힌 조각일 수 있어 버린다
@@ -327,6 +332,136 @@ async function read(img) {
     take((await pass(img, m, d, o)).filter(r => !old.some(q => overlap(q, r))));
   }
   return [...found.values()];
+}
+
+/* ---------- S/N 전용 판독 (Code93, 20글자) ---------- */
+// 흐리거나 그늘진 사진용. 밝기 기준으로 자르지 않고 글자마다 줄무늬 모양을 통째로 대조한다.
+// 검사 글자 2개(C, K)가 모두 맞을 때만 값을 돌려준다.
+const C93 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%abcd*';
+const C93BITS = [276, 328, 324, 322, 296, 292, 290, 336, 274, 266, 424, 420, 418, 404, 402, 394, 360, 356, 354, 308, 282, 344, 332, 326, 300, 278, 436, 434, 428, 422, 406, 410, 364, 358, 310, 314, 302, 468, 466, 458, 366, 374, 430, 294, 474, 470, 306, 350];
+const SUB = 4, CELL = 10 * SUB; // 한 칸(모듈)을 4번 잰다. 글자 9칸 + 양쪽 반 칸
+const shapes = sigs => sigs.map(sig => C93BITS.map(b => {
+  const on = m => m < 0 ? (m === -1 ? 0 : 1) : m > 8 ? (m === 9 ? 1 : 0) : b >> (8 - m) & 1; // 앞은 늘 빈칸, 뒤는 늘 줄
+  const v = new Float32Array(CELL);
+  for (let i = 0; i < CELL; i++) {
+    const x = (i + .5) / SUB - .5; let s = 0, n = 0;
+    for (let t = -4; t <= 4; t += .125) { const w = Math.exp(-t * t / (2 * sig * sig)); s += w * on(Math.floor(x + t)); n += w; }
+    v[i] = -s / n; // 줄은 어둡다
+  }
+  const a = v.reduce((p, c) => p + c) / CELL; let q = 0;
+  for (let i = 0; i < CELL; i++) { v[i] -= a; q += v[i] * v[i]; }
+  q = Math.sqrt(q); return v.map(c => c / q);
+}));
+const TPL = shapes([.35, .65, .95]); // 또렷함 ~ 조금 흐림
+function line93(P, m) { // P: 한 줄 밝기, m: 모듈 폭(px)
+  const N = P.length, ms = [m * .97, m, m * 1.03], X = Math.floor(N - 9.6 * m * 1.03), STEP = 1;
+  let best = null;
+  for (const T of TPL) {
+    const sc = ms.map(() => new Float32Array(X)), ch = ms.map(() => new Uint8Array(X)), st = ms.map(() => new Float32Array(X)), en = ms.map(() => new Float32Array(X)), v = new Float32Array(CELL);
+    ms.forEach((mm, w) => {
+      for (let x = Math.ceil(mm); x < X; x += STEP) {
+        let a = 0;
+        for (let i = 0; i < CELL; i++) { const f = x + ((i + .5) / SUB - .5) * mm, k = f | 0; a += v[i] = P[k] + (P[k + 1] - P[k]) * (f - k); }
+        a /= CELL; let q = 1e-6;
+        for (let i = 0; i < CELL; i++) { v[i] -= a; q += v[i] * v[i]; }
+        q = 1 / Math.sqrt(q); let bs = -2, bc = 0;
+        for (let c = 0; c < 48; c++) { const t = T[c]; let s = 0; for (let i = 0; i < CELL; i++) s += v[i] * t[i]; s *= q; if (c === 47) st[w][x] = s; else if (s > bs) { bs = s; bc = c; } }
+        sc[w][x] = bs; ch[w][x] = bc;
+      }
+    });
+    // 글자 24개(시작 + 20 + 검사 2 + 끝)를 잇는 가장 좋은 길
+    let S = new Float32Array(N + 2).fill(-1e9); const back = [];
+    for (let x = 1; x < X; x++) S[x] = 0;
+    for (let k = 0; k < 24; k++) {
+      const R = new Float32Array(N + 2).fill(-1e9), B = new Int32Array(N + 2).fill(-1), src = k === 0 || k === 23 ? st : sc;
+      for (let x = 1; x < X; x++) if (S[x] > -1e8) for (let w = 0; w < 3; w++) for (const e of [0, 1]) {
+        const y = Math.floor(x + 9 * ms[w]) + e, s = S[x] + src[w][x] - (w === 1 ? 0 : .004);
+        if (y < N && s > R[y]) { R[y] = s; B[y] = x * 3 + w; }
+      }
+      back.push(B); S = R;
+    }
+    let y = 0; for (let x = 0; x < N; x++) if (S[x] > S[y]) y = x;
+    const score = S[y] / 24;
+    if (!best || score > best.score) {
+      const cs = []; for (let k = 23; k >= 0; k--) { const b = back[k][y]; if (b < 0) break; const x = b / 3 | 0, w = b % 3; if (k && k < 23) cs.unshift(ch[w][x]); y = x; }
+      best = { score, cs };
+    }
+  }
+  const { cs, score } = best;
+  if (cs.length !== 22) return { score };
+  const chk = (n, max) => { let s = 0; for (let i = n - 1, w = 1; i >= 0; i--) { s += cs[i] * w; w = w === max ? 1 : w + 1; } return s % 47; };
+  const text = cs.slice(0, 20).map(c => C93[c]).join('');
+  return { score, raw: text, text: chk(20, 20) === cs[20] && chk(21, 15) === cs[21] ? text : null };
+}
+// 사진의 한 부분을 똑바로 펴서 그린다. o: 왼쪽 위, u/v: 가로/세로 한 px이 사진에서 가는 거리
+function flatten(img, o, u, v, W, H) {
+  const c = el('canvas', { width: W, height: H }), g = c.getContext('2d', { willReadFrequently: true }), det = u[0] * v[1] - u[1] * v[0];
+  g.imageSmoothingQuality = 'high'; g.fillStyle = '#888'; g.fillRect(0, 0, W, H);
+  const a = v[1] / det, b = -u[1] / det, p = -v[0] / det, d = u[0] / det;
+  g.setTransform(a, b, p, d, -(a * o[0] + p * o[1]), -(b * o[0] + d * o[1]));
+  g.drawImage(img, 0, 0);
+  const D = g.getImageData(0, 0, W, H).data;
+  return y0 => { // y0 높이의 한 줄 (위아래 6px 평균)
+    const P = new Float32Array(W); let n = 0;
+    for (let y = Math.max(0, Math.round(y0) - 6); y <= Math.min(H - 1, Math.round(y0) + 6); y++, n++) for (let x = 0, i = y * W * 4; x < W; x++, i += 4) P[x] += .3 * D[i] + .59 * D[i + 1] + .11 * D[i + 2];
+    return P.map(s => s / n);
+  };
+}
+// 폭을 바꿔 가며 가장 잘 맞는 폭을 찾고, 서로 다른 높이 두 줄이 같은 값일 때만 인정
+async function trySN(rowAt, ys, m0, flips) {
+  const until = performance.now() + 4000, seen = new Map(), rows = [], row = (y, f) => rows.find(r => r[0] === y && r[1] === f)?.[2] ?? (rows.push([y, f, f ? rowAt(y).reverse() : rowAt(y)]), rows.at(-1)[2]);
+  const look = async (y, f, m) => { await new Promise(r => setTimeout(r)); const r = line93(row(y, f), m); if (r.text && r.score > .8 && isSN(r.text)) (seen.get(r.text) || seen.set(r.text, new Set()).get(r.text)).add(y); return r.score; };
+  const done = () => [...seen].find(([, s]) => s.size > 1)?.[0];
+  let best = [];
+  for (const f of flips) for (const k of [1, .96, 1.04, .92, 1.08]) {
+    best.push([await look(ys[0], f, m0 * k), f, m0 * k]);
+    if (best.at(-1)[0] > .95) break;
+  }
+  best.sort((a, b) => b[0] - a[0]);
+  if (best[0][0] < .78) return; // S/N 바코드가 아님
+  const [, f, m] = best[0];
+  for (const k of [1, .985, 1.015, .97, 1.03]) for (const y of ys) { if (performance.now() > until) return; await look(y, f, m * k); if (done()) return done(); }
+}
+// 라벨의 QR 바로 오른쪽에 있는 S/N 바코드
+async function besideQR(img, qr) {
+  const [a, b, , c] = qr.map(([x, y]) => [x * img.width, y * img.height]), q = 480, u = [(b[0] - a[0]) / q, (b[1] - a[1]) / q], v = [(c[0] - a[0]) / q, (c[1] - a[1]) / q];
+  const X = .98 * q, W = 1730, H = 240, o = [a[0] + u[0] * X, a[1] + u[1] * X];
+  const text = await trySN(flatten(img, o, u, v, W, H), [105, 75, 135, 50, 160], 6.9, [0]);
+  const at = (x, y) => [(a[0] + u[0] * x + v[0] * y) / img.width, (a[1] + u[1] * x + v[1] * y) / img.height];
+  return text && { text, box: [at(510, 0), at(2030, 0), at(2030, 215), at(510, 215)] };
+}
+// QR이 안 보일 때: 한 방향 줄무늬가 길게 모인 곳을 찾는다
+function stripes(img) {
+  const k = Math.min(1, 2000 / Math.max(img.width, img.height)), W = Math.round(img.width * k), H = Math.round(img.height * k), B = 16;
+  const c = el('canvas', { width: W, height: H }), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, W, H);
+  const D = g.getImageData(0, 0, W, H).data, G = new Float32Array(W * H); for (let i = 0; i < W * H; i++) G[i] = .3 * D[i * 4] + .59 * D[i * 4 + 1] + .11 * D[i * 4 + 2];
+  const bw = W / B | 0, bh = H / B | 0, T = [];
+  for (let j = 0; j < bh; j++) for (let i = 0; i < bw; i++) {
+    let xx = 0, yy = 0, xy = 0;
+    for (let y = Math.max(1, j * B); y < Math.min(H - 1, j * B + B); y++) for (let x = Math.max(1, i * B); x < Math.min(W - 1, i * B + B); x++) { const p = y * W + x, dx = G[p + 1] - G[p - 1], dy = G[p + W] - G[p - W]; xx += dx * dx; yy += dy * dy; xy += dx * dy; }
+    T.push([xx, yy, xy, xx + yy, Math.hypot(xx - yy, 2 * xy) / (xx + yy + 1)]);
+  }
+  const floor = 2.5 * T.map(t => t[3]).sort((a, b) => a - b)[T.length >> 1], ok = T.map(t => t[3] > floor && t[4] > .55), ang = t => Math.atan2(2 * t[2], t[0] - t[1]);
+  const out = [], used = new Uint8Array(T.length);
+  for (let s = 0; s < T.length; s++) if (ok[s] && !used[s]) {
+    const list = [s]; used[s] = 1;
+    for (let h = 0; h < list.length; h++) { const p = list[h], x = p % bw, y = p / bw | 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy, n = Y * bw + X; if (X >= 0 && X < bw && Y >= 0 && Y < bh && ok[n] && !used[n] && Math.cos(ang(T[p]) - ang(T[n])) > .8) { used[n] = 1; list.push(n); } } }
+    if (list.length < 12) continue;
+    const t = [0, 1, 2].map(i => list.reduce((a, n) => a + T[n][i], 0)), th = Math.atan2(2 * t[2], t[0] - t[1]) / 2, u = [Math.cos(th), Math.sin(th)], v = [-u[1], u[0]];
+    const ps = list.map(n => [(n % bw + .5) * B, ((n / bw | 0) + .5) * B]), pu = ps.map(p => p[0] * u[0] + p[1] * u[1]).sort((a, b) => a - b), pv = ps.map(p => p[0] * v[0] + p[1] * v[1]).sort((a, b) => a - b);
+    const L = pu.at(-1) - pu[0] + B, h = pv.at(-1) - pv[0] + B, cu = (pu.at(-1) + pu[0]) / 2, cv = pv[pv.length >> 1];
+    if (L > 180 && L > h * 2.5) out.push({ L: L / k, h: h / k, u, v, c: [(cu * u[0] + cv * v[0]) / k, (cu * u[1] + cv * v[1]) / k] });
+  }
+  return out.sort((a, b) => b.L * b.h - a.L * a.h).slice(0, 6);
+}
+async function byStripes(img) {
+  for (const s of stripes(img)) {
+    const z = 1500 / s.L, W = 1740, H = Math.max(60, Math.round(s.h * z)), u = s.u.map(x => x / z), v = s.v.map(x => x / z);
+    const o = [0, 1].map(i => s.c[i] - u[i] * W / 2 - v[i] * H / 2);
+    const text = await trySN(flatten(img, o, u, v, W, H), [.5, .4, .6, .3, .7].map(y => y * H), 6.9, s.u[0] < 0 ? [1, 0] : [0, 1]);
+    const at = (x, y) => [0, 1].map(i => (o[i] + u[i] * x + v[i] * y) / (i ? img.height : img.width));
+    if (text) return { text, box: [at(120, 0), at(1620, 0), at(1620, H), at(120, H)] };
+  }
 }
 
 function preview(img, codes) {
@@ -346,18 +481,20 @@ const told = (box, sn, defect, ph) => {
 function card(pic, name, codes, defect, ph) {
   const info = el('div'), box = el('article', { className: 'shot' }, ...(pic ? [pic] : []), info);
   const sum = { add: 0, dup: 0, other: 0, last: null };
+  const got = codes.some(c => isSN(c.text));
   for (const { text } of codes) {
+    if (got && !isSN(text)) continue; // S/N을 읽었으면 같은 라벨의 다른 바코드는 무시
     const p = el('p');
     info.append(p);
     if (isSN(text)) { const t = told(p, text, defect, ph); t.dup ? sum.dup++ : sum.add++; sum.last = { ...t, sn: text }; continue; }
     sum.other++;
     const put = el('button', { textContent: 'S/N으로 넣기' });
     put.onclick = () => { told(p, text, defect, ph); put.remove(); draw(); };
-    p.append(el('span', { className: 'bad', textContent: 'S/N 모양이 아니라 안 넣음: ' }), text);
+    p.append(el('span', { className: 'bad', textContent: 'S/N이 아닌 다른 바코드: ' }), text);
     info.append(put);
   }
-  if (!codes.length) {
-    const p = el('p', { className: 'bad', textContent: pic ? '바코드를 못 읽었어요. 더 가까이, 반듯하게 다시 찍거나 직접 적어 주세요.' : `사진을 열 수 없어요: ${name}` });
+  if (!got) {
+    const p = el('p', { className: 'bad', textContent: pic ? 'S/N 바코드를 못 읽었어요. 더 가까이, 반듯하게 다시 찍거나 직접 적어 주세요.' : `사진을 열 수 없어요: ${name}` });
     info.append(p);
     if (pic) {
       const e = el('input', { type: 'text', placeholder: 'S/N 직접 적기', autocomplete: 'off' });
@@ -365,7 +502,7 @@ function card(pic, name, codes, defect, ph) {
       const b = el('button', { textContent: '넣기', style: 'margin-top:8px' });
       b.onclick = () => { const v = e.value.trim().toUpperCase(); if (!v) return; p.className = ''; told(p, v, defect, ph); e.remove(); b.remove(); draw(); };
       e.onkeydown = ev => { if (ev.key === 'Enter' && !ev.isComposing) b.click(); };
-      info.append(e, b);
+      info.prepend(p, e, b);
     }
   }
   $('seen').hidden = false;
@@ -393,15 +530,15 @@ async function run(files, defect) {
     const s = card(img && preview(img, codes), f.name, codes, defect, img && photoOf(img));
     one = s.last;
     img?.close();
-    add += s.add; dup += s.dup; other += s.other; if (!codes.length) miss++;
+    add += s.add; dup += s.dup; other += s.other; if (!codes.some(c => isSN(c.text))) miss++;
     draw();
   }
   if (full) return say('휴대폰 저장 공간이 부족해서 사진이 화면을 닫으면 사라져요. 지금 엑셀로 저장해 주세요.', true);
   if (files.length === 1 && add + dup === 1 && !other) {
     return one.dup ? say(`이미 ${one.no}번에 있는 바코드라 안 넣었어요: ${one.sn}`, true) : say(`${one.no}번 ${defect} ${one.sn} 넣었어요.`);
   }
-  if (files.length === 1 && miss) return say('바코드를 못 읽었어요. 더 가까이, 반듯하게 다시 찍어 주세요.', true);
-  const more = [dup && `중복 ${dup}개`, other && `S/N 아닌 바코드 ${other}개`, miss && `못 읽은 사진 ${miss}장`].filter(Boolean).join(', ');
+  if (files.length === 1 && miss) return say('S/N 바코드를 못 읽었어요. 더 가까이, 반듯하게 다시 찍어 주세요.', true);
+  const more = [dup && `중복 ${dup}개`, miss && `S/N을 못 읽은 사진 ${miss}장`].filter(Boolean).join(', ');
   say(`${add}개를 표에 넣었어요.` + (more ? ` 아래 사진에서 확인해 주세요: ${more}` : ''), !!more);
 }
 
